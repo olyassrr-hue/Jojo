@@ -1,0 +1,42 @@
+name: Build IPA
+on:
+  push:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+      - name: Unpack game code, drop the two broken models
+        run: |
+          if [ -f JoJo_core.zip ]; then unzip -oq JoJo_core.zip && rm JoJo_core.zip; fi
+          rm -f diego*.zip giorno*.zip
+      - name: Unzip, verify and inspect models
+        run: |
+          python3 .github/scripts/prepare_models.py || echo "::warning::Broken models were left out, see the report"
+          python3 .github/scripts/roster.py
+      - name: Generate Xcode project
+        run: brew install xcodegen && xcodegen generate
+      - name: Upload model report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: model-report
+          path: models/report.*
+      - name: Build unsigned IPA
+        run: |
+          set -o pipefail
+          xcodebuild -project JoJo.xcodeproj -scheme JoJo -configuration Release \
+            -sdk iphoneos -derivedDataPath build CODE_SIGNING_ALLOWED=NO build 2>&1 | tee xcodebuild.log || {
+            grep -E "error:" xcodebuild.log | sort -u | head -9 | while read -r l; do echo "::error::$l"; done; exit 1; }
+          mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/*.app Payload/
+          zip -qry JoJo.ipa Payload
+      - name: Upload IPA
+        if: hashFiles('JoJo.ipa') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: JoJo-unsigned-ipa
+          path: JoJo.ipa

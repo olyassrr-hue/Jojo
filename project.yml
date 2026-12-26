@@ -1,0 +1,24 @@
+name: JoJo
+options:
+  deploymentTarget: {iOS: "16.0"}
+packages:
+  GLTFKit2: {url: "https://github.com/warrenm/GLTFKit2", exactVersion: 0.5.15}
+targets:
+  JoJo:
+    type: application
+    platform: iOS
+    sources:
+      - src
+      - {path: GameModels, type: folder, buildPhase: resources}
+    dependencies: [{package: GLTFKit2}]
+    scheme: {}
+    info:
+      path: Info.plist
+      properties:
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UIRequiresFullScreen: true
+        UILaunchScreen: {}
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: com.olyassrr.jojo
+      SWIFT_VERSION: "5.0"
+      TARGETED_DEVICE_FAMILY: "1"

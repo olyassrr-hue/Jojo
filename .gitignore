@@ -1,0 +1,8 @@
+__pycache__/
+models/
+GameModels/
+build/
+Payload/
+*.ipa
+JoJo.xcodeproj/
+Info.plist
