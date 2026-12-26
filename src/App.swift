@@ -1,7 +1,15 @@
 import SwiftUI
 import SceneKit
+import UIKit
+
+final class AppDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
+        .landscape
+    }
+}
 
 @main struct JoJoApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     var body: some Scene { WindowGroup { Root().preferredColorScheme(.dark) } }
 }
 
@@ -25,7 +33,7 @@ struct Slant: Shape {
 let gold = LinearGradient(colors: [.yellow, .orange], startPoint: .top, endPoint: .bottom)
 func comic(_ text: String, _ size: CGFloat) -> some View {
     Text(text).font(.system(size: size, weight: .black)).italic().foregroundStyle(gold)
-        .shadow(color: .black, radius: 0, x: 3, y: 3).shadow(color: .purple, radius: 8)
+        .shadow(color: .black, radius: 0, x: 2, y: 2).shadow(color: .purple, radius: 6)
         .lineLimit(1).minimumScaleFactor(0.5)
 }
 
@@ -39,50 +47,58 @@ struct SelectView: View {
     var body: some View {
         ZStack {
             SceneView(scene: preview, options: [.rendersContinuously]).ignoresSafeArea()
-            VStack(spacing: 10) {
-                comic("JOJO: BIZARRE DESTINY", 30)
-                Spacer()
+            VStack(spacing: 8) {
                 HStack {
-                    tab("YOU: " + name(me), !choosingFoe) { choosingFoe = false; show() }
-                    tab("VS: " + name(foe), choosingFoe) { choosingFoe = true; show() }
-                }
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 4) {
-                        ForEach(roster.indices, id: \.self) { i in
-                            tab(name(i), i == (choosingFoe ? foe : me)) {
-                                if choosingFoe { foe = i } else { me = i }
-                                show()
-                            }
-                            .frame(width: 112, height: 70)
-                        }
+                    comic("JOJO: BIZARRE DESTINY", 22)
+                    Spacer()
+                    HStack(spacing: 6) {
+                        tab("YOU: " + name(me), !choosingFoe) { choosingFoe = false; show() }
+                            .frame(width: 170, height: 34)
+                        tab("VS: " + name(foe), choosingFoe) { choosingFoe = true; show() }
+                            .frame(width: 170, height: 34)
                     }
                 }
-                Button { if !roster.isEmpty { go(roster[me], roster[foe % roster.count]) } } label: {
-                    comic("FIGHT!", 40).frame(maxWidth: .infinity, minHeight: 64)
-                        .background(Slant().fill(Color(red: 0.6, green: 0.02, blue: 0.15)))
-                        .overlay(Slant().stroke(gold, lineWidth: 3))
-                        .shadow(color: .red, radius: 12)
+                Spacer()
+                HStack(spacing: 8) {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 5) {
+                            ForEach(roster.indices, id: \.self) { i in
+                                tab(name(i), i == (choosingFoe ? foe : me)) {
+                                    if choosingFoe { foe = i } else { me = i }
+                                    show()
+                                }
+                                .frame(width: 102, height: 48)
+                            }
+                        }
+                    }
+                    Button { if !roster.isEmpty { go(roster[me], roster[foe % roster.count]) } } label: {
+                        comic("FIGHT!", 26).frame(width: 148, height: 48)
+                            .background(Slant().fill(Color(red: 0.6, green: 0.02, blue: 0.15)))
+                            .overlay(Slant().stroke(gold, lineWidth: 2.5))
+                            .shadow(color: .red, radius: 10)
+                    }
                 }
             }
-            .padding(12)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
         }
         .onAppear(perform: show)
     }
     func name(_ i: Int) -> String { roster.indices.contains(i) ? roster[i].name : "" }
     func tab(_ title: String, _ on: Bool, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Text(title.uppercased()).font(.system(size: 12, weight: .black)).italic().foregroundColor(.white)
-                .lineLimit(3).padding(8).frame(maxWidth: .infinity, maxHeight: .infinity)
+            Text(title.uppercased()).font(.system(size: 10, weight: .black)).italic().foregroundColor(.white)
+                .lineLimit(2).minimumScaleFactor(0.7).padding(.horizontal, 8).padding(.vertical, 4)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Slant().fill(on ? Color.purple : Color.black.opacity(0.65)))
-                .overlay(Slant().stroke(on ? Color.yellow : Color.purple, lineWidth: 2))
+                .overlay(Slant().stroke(on ? Color.yellow : Color.purple, lineWidth: 1.8))
         }
-        .frame(maxHeight: 70)
     }
     func show() {
         let i = choosingFoe ? foe : me
         guard roster.indices.contains(i) else { return }
         let (scene, camera) = stage()
-        camera.position = SCNVector3(0, 1.2, 4.6); camera.look(at: SCNVector3(0, 0.9, 0))
+        camera.position = SCNVector3(0, 1.15, 5.2); camera.look(at: SCNVector3(0, 0.95, 0))
         let n = modelNode(roster[i])
         Rig(n, roster[i]).apply(stance)
         n.runAction(.repeatForever(.rotateBy(x: 0, y: .pi * 2, z: 0, duration: 9)))
@@ -99,81 +115,152 @@ struct FightView: View {
         ZStack {
             SceneView(scene: match.scene, options: [.rendersContinuously]).ignoresSafeArea()
             if match.stopped > 0 { Color.purple.opacity(0.3).ignoresSafeArea().allowsHitTesting(false) }
-            VStack(spacing: 6) {
-                HStack(alignment: .top, spacing: 4) {
+            VStack(spacing: 4) {
+                HStack(alignment: .top, spacing: 6) {
                     side(0, match.a)
-                    Text("\(match.clock / 60)").font(.system(size: 20, weight: .black).monospacedDigit()).foregroundStyle(gold)
-                        .frame(width: 48, height: 48)
+                    Text("\(match.clock / 60)").font(.system(size: 18, weight: .black).monospacedDigit()).foregroundStyle(gold)
+                        .frame(width: 44, height: 44)
                         .background(Rectangle().fill(Color.black.opacity(0.8)).rotationEffect(.degrees(45)).padding(6))
                     side(1, match.b)
                 }
-                HStack {
+                HStack(alignment: .center, spacing: 6) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        if match.a.combo > 1 {
+                            comic("\(match.a.combo) HITS!", 17)
+                                .allowsHitTesting(false)
+                        }
+                        if !match.moveCallout.isEmpty && match.moveCalloutSide == 0 {
+                            calloutBadge(match.moveCallout)
+                                .transition(.move(edge: .leading).combined(with: .opacity))
+                        }
+                    }
+                    .frame(minWidth: 120, alignment: .leading)
+                    .animation(.easeOut(duration: 0.18), value: match.moveCallout)
+
                     Spacer()
-                    Button { match.paused = true } label: { Image(systemName: "pause.fill").foregroundColor(.white).padding(10).background(Circle().fill(Color.black.opacity(0.5))) }
+
+                    if match.bannerVisible && !match.banner.isEmpty {
+                        comic(match.banner, 30)
+                            .id(match.banner)
+                            .transition(.scale(scale: 1.5).combined(with: .opacity))
+                            .allowsHitTesting(false)
+                    }
+
+                    Spacer()
+
+                    HStack(spacing: 6) {
+                        if !match.moveCallout.isEmpty && match.moveCalloutSide == 1 {
+                            calloutBadge(match.moveCallout)
+                                .transition(.move(edge: .trailing).combined(with: .opacity))
+                        }
+                        Button { match.paused = true } label: {
+                            Image(systemName: "pause.fill").font(.system(size: 12, weight: .bold))
+                                .foregroundColor(.white).padding(8)
+                                .background(Circle().fill(Color.black.opacity(0.55)))
+                        }
+                    }
+                    .frame(minWidth: 120, alignment: .trailing)
+                    .animation(.easeOut(duration: 0.18), value: match.moveCallout)
                 }
-                comic(match.banner, 44).id(match.banner).transition(.scale(scale: 2.2).combined(with: .opacity))
-                    .animation(.spring(response: 0.25), value: match.banner)
-                if match.a.combo > 1 { comic("\(match.a.combo) HITS!", 24).frame(maxWidth: .infinity, alignment: .leading) }
+                .animation(.easeOut(duration: 0.22), value: match.bannerVisible)
                 Spacer()
-                if match.over { Button(action: exit) { comic("CONTINUE", 28) } }
+                if match.over {
+                    Button(action: exit) {
+                        comic("CONTINUE", 24)
+                            .padding(.horizontal, 18).padding(.vertical, 6)
+                            .background(Slant().fill(Color.black.opacity(0.75)))
+                            .overlay(Slant().stroke(gold, lineWidth: 2))
+                    }
+                    .padding(.bottom, 4)
+                }
                 controls
             }
-            .padding(.horizontal, 10)
+            .padding(.horizontal, 8)
+            .padding(.top, 4)
+            .padding(.bottom, 4)
         }
         .sheet(isPresented: $match.paused) { MoveList(kit: match.kits[0], limbs: match.limbCount, quit: exit) }
         .onAppear { match.start() }
         .onDisappear { match.stop() }
     }
+
+    func calloutBadge(_ text: String) -> some View {
+        Text(text.uppercased())
+            .font(.system(size: 11, weight: .black)).italic().foregroundColor(.yellow)
+            .lineLimit(1).minimumScaleFactor(0.7)
+            .padding(.horizontal, 10).padding(.vertical, 3)
+            .background(Slant().fill(Color.black.opacity(0.72)))
+            .overlay(Slant().stroke(Color.purple.opacity(0.9), lineWidth: 1.5))
+            .allowsHitTesting(false)
+    }
+
     func side(_ i: Int, _ f: Fighter) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
+        let pips = match.wins.indices.contains(i) ? String(repeating: "◆", count: match.wins[i]) : ""
+        let labelText = (i == 0 ? "P1" : "CPU") + (pips.isEmpty ? "" : " " + pips)
+        return VStack(alignment: i == 0 ? .leading : .trailing, spacing: 3) {
             ZStack(alignment: .leading) {
                 Slant().fill(Color.black.opacity(0.75))
                 GeometryReader { g in
-                    Slant().fill(Color.red).frame(width: g.size.width * CGFloat(match.trail[i] / 1000))
-                    Slant().fill(gold).frame(width: g.size.width * CGFloat(f.hp / 1000))
+                    let w = max(CGFloat(0), g.size.width)
+                    let trailFrac = CGFloat(max(Float(0), min(Float(1), match.trail[i] / 1000)))
+                    let hpFrac = CGFloat(max(Float(0), min(Float(1), f.hp / 1000)))
+                    Slant().fill(Color.red).frame(width: w * trailFrac)
+                    Slant().fill(gold).frame(width: w * hpFrac)
                 }
                 Slant().stroke(gold, lineWidth: 2)
             }
-            .frame(height: 18)
-            Slant().fill(Color.cyan).frame(width: CGFloat(max(0, f.guardGauge)), height: 5)
-            Text(roster.isEmpty ? "" : (i == 0 ? "P1 " : "CPU ") + String(repeating: "◆", count: match.wins[i]))
-                .font(.caption.weight(.black)).italic().foregroundColor(.yellow)
+            .frame(height: 16)
+            .scaleEffect(x: i == 0 ? 1 : -1, y: 1)
+
+            Slant().fill(Color.cyan)
+                .frame(width: CGFloat(max(Float(0), f.guardGauge)), height: 4)
+                .scaleEffect(x: i == 0 ? 1 : -1, y: 1)
+
+            Text(roster.isEmpty ? "" : labelText)
+                .font(.caption2.weight(.black)).italic().foregroundColor(.yellow)
+                .lineLimit(1)
         }
-        .scaleEffect(x: i == 0 ? 1 : -1, y: 1)
-        .overlay(alignment: .bottomTrailing) { if i == 1 { Text("\(match.wins[1])").font(.caption.bold()) } }
     }
+
     var controls: some View {
         let k = match.kits[0], m = match.a.meter
-        return HStack(alignment: .bottom) {
-            VStack(spacing: 6) {
-                HStack(spacing: 6) {
-                    Pad("◀", .gray, 58) { match.a.walk = $0 ? -1 : 0 }
-                    Pad("▶", .gray, 58) { match.a.walk = $0 ? 1 : 0 }
-                }
-                HStack(spacing: 6) {
-                    Pad("GRD", .blue, 48) { match.a.guarding = $0 }
-                    Pad("DGE", .teal, 48) { if $0 { match.dodge() } }
-                }
-            }
-            Spacer()
-            VStack(alignment: .trailing, spacing: 6) {
-                HStack(spacing: 5) {
-                    if let time = k.time { Pad("TIME", .indigo, 42, ready: m >= 100) { if $0 { match.a.attack(time) } } }
-                    Pad("FC", .mint, 42, ready: m >= 100) { if $0 { match.a.flashCancel() } }
-                    Pad("HHA", .orange, 42, ready: m >= 100) { if $0 { match.a.attack(k.hha) } }
-                    Pad("GHA", .red, 42, ready: m >= 200) { if $0 { match.a.attack(k.gha) } }
-                }
-                HStack(spacing: 6) {
-                    Pad("RISE", .brown, 46) { if $0 { match.a.attack(k.rise) } }
-                    Pad("RUSH", .pink, 46) { if $0 { match.a.attack(k.rush) } }
-                    Pad("SP", .purple, 46) { if $0 { match.a.attack(k.special) } }
+        return HStack(alignment: .bottom, spacing: 10) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                    Pad("◀", .gray, 54) { match.a.walk = $0 ? -1 : 0 }
+                    Pad("▶", .gray, 54) { match.a.walk = $0 ? 1 : 0 }
                 }
                 HStack(spacing: 8) {
-                    Pad("L", .green, 56) { if $0 { match.a.attack(jab) } }
-                    Pad("M", .yellow, 60) { if $0 { match.a.attack(mid) } }
-                    Pad("H", .red, 66) { if $0 { match.a.attack(big) } }
+                    Pad("GRD", .blue, 44) { match.a.guarding = $0 }
+                    Pad("DGE", .teal, 44) { if $0 { match.dodge() } }
                 }
-                ProgressSlant(value: CGFloat(m / 300))
+            }
+            Spacer(minLength: 12)
+            // Dedicated bottom-center slot so the HH meter never overlaps right-side attack buttons.
+            VStack(spacing: 2) {
+                Text("HH \(Int(m / 100))/3")
+                    .font(.system(size: 10, weight: .black).monospacedDigit()).italic().foregroundColor(.yellow)
+                ProgressSlant(value: CGFloat(max(Float(0), min(Float(1), m / 300))))
+            }
+            .padding(.bottom, 4)
+            Spacer(minLength: 12)
+            VStack(alignment: .trailing, spacing: 5) {
+                HStack(spacing: 5) {
+                    if let time = k.time { Pad("TIME", .indigo, 38, ready: m >= 100) { if $0 { match.a.attack(time) } } }
+                    Pad("FC", .mint, 38, ready: m >= 100) { if $0 { match.a.flashCancel() } }
+                    Pad("HHA", .orange, 38, ready: m >= 100) { if $0 { match.a.attack(k.hha) } }
+                    Pad("GHA", .red, 38, ready: m >= 200) { if $0 { match.a.attack(k.gha) } }
+                }
+                HStack(spacing: 6) {
+                    Pad("RISE", .brown, 42) { if $0 { match.a.attack(k.rise) } }
+                    Pad("RUSH", .pink, 42) { if $0 { match.a.attack(k.rush) } }
+                    Pad("SP", .purple, 42) { if $0 { match.a.attack(k.special) } }
+                }
+                HStack(spacing: 7) {
+                    Pad("L", .green, 50) { if $0 { match.a.attack(jab) } }
+                    Pad("M", .yellow, 54) { if $0 { match.a.attack(mid) } }
+                    Pad("H", .red, 58) { if $0 { match.a.attack(big) } }
+                }
             }
         }
     }
@@ -183,11 +270,11 @@ struct ProgressSlant: View {
     let value: CGFloat
     var body: some View {
         ZStack(alignment: .leading) {
-            Slant().fill(Color.black.opacity(0.7))
-            Slant().fill(Color.purple).frame(width: 190 * value)
+            Slant().fill(Color.black.opacity(0.75))
+            Slant().fill(Color.purple).frame(width: 170 * max(0, min(1, value)))
             Slant().stroke(gold, lineWidth: 1.5)
         }
-        .frame(width: 190, height: 10)
+        .frame(width: 170, height: 10)
     }
 }
 
@@ -200,7 +287,8 @@ struct Pad: View {
         self.title = title; self.color = color; self.size = size; self.ready = ready; self.action = action
     }
     var body: some View {
-        Text(title).font(.system(size: size * 0.26, weight: .black)).italic().foregroundColor(.white)
+        Text(title).font(.system(size: max(10, size * 0.27), weight: .black)).italic().foregroundColor(.white)
+            .minimumScaleFactor(0.6).lineLimit(1)
             .frame(width: size, height: size)
             .background(Circle().fill(color.opacity(down ? 0.95 : 0.45)))
             .overlay(Circle().stroke(ready ? Color.yellow : Color.white.opacity(0.5), lineWidth: ready ? 3 : 1))
