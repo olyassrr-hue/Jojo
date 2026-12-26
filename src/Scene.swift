@@ -64,14 +64,23 @@ struct Pose {
 }
 
 final class Rig {
+    private struct Limb {
+        let leg: Bool
+        let side: Float
+        let bones: [SCNNode]
+        let maxAngles: [Float]
+    }
     private let root: SCNNode
-    private var limbs: [(leg: Bool, side: Float, bones: [SCNNode])] = []
+    private var limbs: [Limb] = []
     private var torsos: [[SCNNode?]] = []
     private var rest: [(node: SCNNode, q: simd_quatf, limit: Float)] = []
     private var prev: [simd_quatf] = []
-    private var stand: [(node: SCNNode, base: SIMD3<Float>)] = []
+    private var standNode: SCNNode?
+    private var standRestPos = SIMD3<Float>.zero
+    private var standBaseOffsetRoot = SIMD3<Float>.zero
+    private var standSideSign: Float = -1
+    private var standCurrentOffset = SIMD3<Float>.zero
     var limbCount: Int { limbs.count }
-    var hasStand: Bool { !stand.isEmpty }
 
     init(_ root: SCNNode, _ e: Entry) {
         self.root = root
@@ -89,15 +98,47 @@ final class Rig {
             }
             return hit
         }
-        for c in e.chains {
-            let b = c.bones.compactMap(find)
-            guard b.count == 3 else { continue }
-            let x = root.simdConvertPosition(b[0].simdWorldPosition, from: nil).x
-            limbs.append((c.leg, x < 0 ? -1 : 1, b))
+        func armature(for bone: SCNNode) -> SCNNode? {
+            var cur: SCNNode? = bone
+            while let n = cur {
+                if let p = n.parent {
+                    let pn = (p.name ?? "").lowercased()
+                    if pn == "gltf_scenerootnode" || pn == "rootnode" || p === root { return n }
+                }
+                cur = n.parent
+            }
+            return nil
+        }
+
+        // Group chains and torsos by their own armature so a Stand never inherits the user's origin X.
+        var foundChains: [(chain: Chain, bones: [SCNNode], arm: SCNNode?, pos: SIMD3<Float>)] = []
+        var centerSum: [ObjectIdentifier: SIMD3<Float>] = [:]
+        var centerCount: [ObjectIdentifier: Int] = [:]
+        var armOrder: [SCNNode] = []
+        func recordArm(_ arm: SCNNode?, _ pos: SIMD3<Float>) {
+            guard let arm = arm else { return }
+            let id = ObjectIdentifier(arm)
+            if centerSum[id] == nil { armOrder.append(arm) }
+            centerSum[id, default: .zero] += pos
+            centerCount[id, default: 0] += 1
         }
         torsos = e.torsos.map { group in
             let found = group.map(find)
-            return (0..<4).map { $0 < found.count ? found[$0] : nil }
+            let arr: [SCNNode?] = (0..<4).map { $0 < found.count ? found[$0] : nil }
+            for node in arr {
+                if let b = node {
+                    recordArm(armature(for: b), root.simdConvertPosition(b.simdWorldPosition, from: nil))
+                }
+            }
+            return arr
+        }
+        for c in e.chains {
+            let b = c.bones.compactMap(find)
+            guard b.count == 3 else { continue }
+            let pos = root.simdConvertPosition(b[0].simdWorldPosition, from: nil)
+            let arm = armature(for: b[0])
+            foundChains.append((c, b, arm, pos))
+            if let arm = arm, centerCount[ObjectIdentifier(arm)] == nil { recordArm(arm, pos) }
         }
         var items: [(SCNNode, Float)] = []
         var seen = Set<ObjectIdentifier>()
@@ -108,34 +149,73 @@ final class Rig {
             seen.insert(id)
             items.append((n, limit))
         }
-        for l in limbs {
-            add(l.bones[0], l.leg ? 1.55 : 1.85)   // hip / shoulder envelope
-            add(l.bones[1], l.leg ? 1.95 : 2.05)   // knee / elbow envelope
+        for item in foundChains {
+            let centerX: Float
+            if let arm = item.arm, let sum = centerSum[ObjectIdentifier(arm)], let count = centerCount[ObjectIdentifier(arm)], count > 0 {
+                centerX = sum.x / Float(count)
+            } else {
+                centerX = 0
+            }
+            let side: Float = (item.pos.x - centerX) < 0 ? -1 : 1
+            let upperName = (item.bones[0].name ?? "").lowercased()
+            let midName = (item.bones[1].name ?? "").lowercased()
+            let upperMax: Float = item.chain.leg ? 0.85 : (upperName.contains("shoulder") ? 0.82 : 1.08)
+            let midMax: Float = item.chain.leg ? 0.88 : (midName.contains("elbow") ? 0.78 : 0.98)
+            limbs.append(Limb(leg: item.chain.leg, side: side, bones: item.bones, maxAngles: [upperMax, midMax]))
+            add(item.bones[0], upperMax)
+            add(item.bones[1], midMax)
         }
         for t in torsos {
-            add(t[0], 0.5)
-            add(t[1], 0.5)
-            add(t[2], 0.55)
-            add(t[3], 0.65)
+            add(t[0], 0.38)
+            add(t[1], 0.38)
+            add(t[2], 0.42)
+            add(t[3], 0.42)
         }
         rest = items.map { ($0.0, $0.0.simdOrientation, $0.1) }
         prev = rest.map { _ in simd_quatf(angle: 0, axis: SIMD3<Float>(0, 1, 0)) }
-        // Dual-rig handling: the second skeleton (Stand / second figure) gets its own root.
-        if torsos.count > 1, let primary = torsos[0].compactMap({ $0 }).first {
-            func holds(_ p: SCNNode, _ target: SCNNode) -> Bool {
-                if p === target || p.isDescendant(of: target) { return true }
-                for c in p.childNodes where holds(c, target) { return true }
-                return false
-            }
-            for g in torsos.dropFirst() {
-                guard let bone = g.compactMap({ $0 }).first(where: { $0 !== primary }) else { continue }
-                var n = bone
-                while let p = n.parent, p !== root, !holds(p, primary) { n = p }
-                if n !== primary, n.parent != nil, !stand.contains(where: { $0.node === n }) {
-                    stand.append((n, n.simdPosition))
-                }
-            }
+
+        // Paired Stand armature: clean user-vs-Stand silhouette separation.
+        if armOrder.count >= 2 {
+            let standKeywords = ["warudo", "crimson", "d4c", "hando", "armature_001"]
+            let pickedStand = armOrder.first { arm in
+                let name = (arm.name ?? "").lowercased()
+                return standKeywords.contains { name.contains($0) }
+            } ?? armOrder[1]
+            let pickedUser = armOrder.first { $0 !== pickedStand } ?? armOrder[0]
+            standNode = pickedStand
+            standRestPos = pickedStand.simdPosition
+            let sId = ObjectIdentifier(pickedStand)
+            let uId = ObjectIdentifier(pickedUser)
+            let sCenter = (centerSum[sId] ?? .zero) / Float(max(1, centerCount[sId] ?? 1))
+            let uCenter = (centerSum[uId] ?? .zero) / Float(max(1, centerCount[uId] ?? 1))
+            let diff = sCenter - uCenter
+            standSideSign = diff.x >= 0 ? 1 : -1
+            let minLateral: Float = 0.88
+            let extraLateral = max(Float(0), minLateral - abs(diff.x))
+            let dx = standSideSign * extraLateral
+            let dz = min(0.08, max(-0.45, -0.22 - diff.z))
+            standBaseOffsetRoot = SIMD3<Float>(dx, 0.12, dz)
+            standCurrentOffset = standBaseOffsetRoot
+            applyStandOffset(standCurrentOffset)
         }
+    }
+
+    private func applyStandOffset(_ offsetInRoot: SIMD3<Float>) {
+        guard let stand = standNode, let parent = stand.parent else { return }
+        let localDelta = parent.simdConvertVector(offsetInRoot, from: root)
+        stand.simdPosition = standRestPos + localDelta
+    }
+
+    /// Stands hover beside the user and flare forward on strikes and barrages.
+    func updateStandOffset(attacking: Bool, rush: Bool, time: Float) {
+        guard standNode != nil else { return }
+        let hoverFreq: Float = rush ? 18 : 3.2
+        let hoverAmp: Float = rush ? 0.025 : 0.045
+        let forwardPush: Float = rush ? 0.30 : attacking ? 0.22 : 0
+        let sideFlare: Float = attacking ? standSideSign * 0.12 : 0
+        let goal = standBaseOffsetRoot + SIMD3<Float>(sideFlare, sin(time * hoverFreq) * hoverAmp, forwardPush)
+        standCurrentOffset += (goal - standCurrentOffset) * 0.16
+        applyStandOffset(standCurrentOffset)
     }
 
     private func turn(_ bone: SCNNode, _ q: simd_quatf) {
@@ -157,9 +237,19 @@ final class Rig {
     func apply(_ p: Pose, time: Float = 0, blend: Float = 0.62) {
         for r in rest { r.node.simdOrientation = r.q }
         let axisX = SIMD3<Float>(1, 0, 0), axisY = SIMD3<Float>(0, 1, 0)
+        // Pose-level torso and head envelopes: hurt, dizzy and K.O. can never fold the spine.
+        let spinePitch = min(0.28, max(-0.24, p.s[0]))
+        let spineTwist = min(0.34, max(-0.34, p.s[1]))
+        let headPitch = min(0.24, max(-0.26, p.s[2]))
+        let headYaw = min(0.30, max(-0.30, -spineTwist * 0.65))
         for t in torsos {
-            for i in 0..<2 { if let b = t[i] { turn(b, simd_quatf(angle: p.s[1] / 2, axis: axisY) * simd_quatf(angle: p.s[0] / 2, axis: axisX)) } }
-            if let b = t[3] ?? t[2] { turn(b, simd_quatf(angle: p.s[2], axis: axisX) * simd_quatf(angle: -p.s[1] * 0.8, axis: axisY)) }
+            let spineCount = (t[0] != nil ? 1 : 0) + (t[1] != nil ? 1 : 0)
+            let share: Float = spineCount >= 2 ? 0.5 : 0.72
+            let qSpine = simd_quatf(angle: spineTwist * share, axis: axisY) * simd_quatf(angle: spinePitch * share, axis: axisX)
+            for i in 0..<2 { if let b = t[i] { turn(b, qSpine) } }
+            if let b = t[3] ?? t[2] {
+                turn(b, simd_quatf(angle: headPitch, axis: axisX) * simd_quatf(angle: headYaw, axis: axisY))
+            }
         }
         for limb in limbs {
             let first = (limb.leg ? 4 : 0) + (limb.side > 0 ? 0 : 2)
@@ -172,7 +262,7 @@ final class Rig {
                 }
             }
         }
-        // Read target local rotations first, then clamp and blend toward them.
+        // Read target local rotations, clamp to bone envelopes and slerp toward them for blend-in/out.
         var targets: [simd_quatf] = []
         targets.reserveCapacity(rest.count)
         for r in rest { targets.append(r.q.inverse * r.node.simdOrientation) }
@@ -183,10 +273,6 @@ final class Rig {
             if simd_dot(sm.vector, prev[i].vector) < 0 { sm = simd_quatf(vector: -sm.vector) }
             prev[i] = sm
             rest[i].node.simdOrientation = rest[i].q * sm
-        }
-        // Stands hover beside the user with clear silhouette separation.
-        for s in stand {
-            s.node.simdPosition = s.base + SIMD3<Float>(0.55, 0.16 + sin(time * 2.6) * 0.05, -0.15)
         }
     }
 }

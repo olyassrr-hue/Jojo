@@ -539,6 +539,7 @@ final class Match: NSObject, ObservableObject {
             n.simdOrientation = simd_quatf(angle: dir * 1.33, axis: SIMD3<Float>(0, 1, 0)) * simd_quatf(angle: lean[i], axis: SIMD3<Float>(1, 0, 0))
         }
         rigs[i].apply(p, time: t)
+        rigs[i].updateStandOffset(attacking: f.move != nil && f.frame < (f.move?.startup ?? 0) + (f.move?.active ?? 0) + 6, rush: f.move?.rank == 5, time: t)
         sceneTx {
             if rigs[i].limbCount == 0 {
                 // Whole-model fallback for unrigged fighters (Josuke, Avdol).
