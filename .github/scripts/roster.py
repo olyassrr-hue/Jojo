@@ -14,6 +14,8 @@ out = p.ROOT/"GameModels"; shutil.rmtree(out, ignore_errors=True); out.mkdir()
 roster = []
 for r in json.loads((p.OUT/"report.json").read_text()):
     if r["errors"]: continue
+    # Active roster only: keep Diego Brando and Giorno Giovanna completely out.
+    if any(x in r["file"].lower() for x in ("diego", "giorno")): continue
     f = p.ROOT/r["ready"]; d = p.load(f, [])[0]; nodes = d["nodes"]; world = {}
     def walk(i, m):
         world[i] = mul(m, local(nodes[i]))
@@ -67,5 +69,6 @@ for r in json.loads((p.OUT/"report.json").read_text()):
     roster.append({"chains":chains, "torsos":torsos, "name":name, "path":f"{slug}/{f.relative_to(p.OUT/slug)}", "minY":lo[1], "height":hi[1]-lo[1],
                    "cx":(lo[0]+hi[0])/2, "cz":(lo[2]+hi[2])/2, "yaw":0})
 (out/"roster.json").write_text(json.dumps(roster, indent=1))
-for x in roster: print(x["name"], round(x["height"],2))
+for x in roster: print("ROSTER", x["name"], round(x["height"],2), "limbs:", len(x["chains"]), "torso groups:", len(x["torsos"]) if x["chains"] else 0)
 assert roster, "no usable models"
+assert not any("diego" in x["path"].lower() or "giorno" in x["path"].lower() for x in roster), "excluded fighter leaked into roster"

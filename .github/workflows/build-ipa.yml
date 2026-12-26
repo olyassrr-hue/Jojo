@@ -34,6 +34,22 @@ jobs:
           mkdir Payload
           cp -R build/Build/Products/Release-iphoneos/*.app Payload/
           zip -qry JoJo.ipa Payload
+      - name: Verify bundled models and orientation settings
+        run: |
+          APP="build/Build/Products/Release-iphoneos/JoJo.app"
+          test -f "$APP/GameModels/roster.json" || { echo "::error::Missing GameModels/roster.json in bundle"; exit 1; }
+          count=0
+          while IFS= read -r f; do
+            rel="${f#./}"
+            test -f "$APP/GameModels/$rel" || { echo "::error::Missing bundled asset $rel"; exit 1; }
+            count=$((count + 1))
+          done < <(cd GameModels && find . -type f \( -name '*.gltf' -o -name '*.glb' -o -name '*.bin' -o -name '*.png' -o -name '*.jpg' -o -name '*.jpeg' \))
+          echo "Verified $count bundled model assets in $APP/GameModels"
+          test "$count" -gt 0 || { echo "::error::No model assets bundled"; exit 1; }
+          /usr/libexec/PlistBuddy -c "Print :UISupportedInterfaceOrientations" "$APP/Info.plist"
+          if /usr/libexec/PlistBuddy -c "Print :UISupportedInterfaceOrientations" "$APP/Info.plist" | grep -q Portrait; then
+            echo "::error::Portrait orientation is still enabled"; exit 1
+          fi
       - name: Upload IPA
         if: hashFiles('JoJo.ipa') != ''
         uses: actions/upload-artifact@v4

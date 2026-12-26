@@ -15,10 +15,16 @@ targets:
     info:
       path: Info.plist
       properties:
-        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
         UIRequiresFullScreen: true
+        UIStatusBarHidden: true
+        UIViewControllerBasedStatusBarAppearance: false
         UILaunchScreen: {}
     settings:
       PRODUCT_BUNDLE_IDENTIFIER: com.olyassrr.jojo
       SWIFT_VERSION: "5.0"
       TARGETED_DEVICE_FAMILY: "1"
+      INFOPLIST_KEY_UIRequiresFullScreen: "YES"
+      INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: "UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
