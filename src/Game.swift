@@ -62,6 +62,9 @@ final class Match: NSObject, ObservableObject {
     @Published var over = false
     @Published var paused = false
     @Published var stopped = 0
+    @Published var trail: [Float] = [1000, 1000]
+    private var shown: [Pose] = [stance, stance]
+    var limbCount: Int { rigs[0].limbCount }
     let kits: [Kit]
     let scene: SCNScene
     private let camera: SCNNode
@@ -133,6 +136,10 @@ final class Match: NSObject, ObservableObject {
             if o.guardGauge <= 0 { o.guardGauge = 100; o.stun = 110; banner = "GUARD CRUSH!" }
             return
         }
+        let spark = embers(.yellow, 900)
+        spark.loops = false; spark.emissionDuration = 0.05; spark.particleLifeSpan = 0.25; spark.particleSize = 0.07
+        spark.emitterShape = nil; spark.particleVelocity = 4; spark.spreadingAngle = 180
+        scene.addParticleSystem(spark, transform: SCNMatrix4MakeTranslation(o.x - dir * 0.2, 1.3 + o.y, 0.3))
         f.combo += 1; o.hp = max(0, o.hp - m.damage)
         o.meter = min(300, o.meter + m.damage / 8)
         o.stun = m.every > 0 ? 14 : 14 + m.rank * 4; o.move = nil
@@ -188,6 +195,7 @@ final class Match: NSObject, ObservableObject {
                 ended = true; stopped = 0; intro = 180; banner = clock <= 0 ? "TIME!" : "RETIRED!"
             }
         }
+        for (i, hp) in [a.hp, b.hp].enumerated() where trail[i] != hp { trail[i] = max(hp, trail[i] - 4) }
         animate(0, a, b, 1); animate(1, b, a, -1)
         direct()
     }
@@ -206,44 +214,41 @@ final class Match: NSObject, ObservableObject {
 
     private func animate(_ i: Int, _ f: Fighter, _ o: Fighter, _ dir: Float) {
         let t = Float(ticks) / 60
-        let n = nodes[i]
-        var x = f.x, y = f.y + sin(t * 3) * 0.015
-        var tilt: Float = f.walk * -dir * 0.1, twist = sin(t * 3) * 0.04
-        var out: Float = 0, kick: Float = 0, m = f.move
-        if let mv = m {
-            if f.frame < mv.startup { twist = -0.5; x -= dir * 0.12; tilt = -0.1 }
-            else if f.frame < mv.startup + mv.active {
-                out = 1; twist = 0.35; tilt = 0.12 + 0.04 * Float(mv.rank); x += dir * 0.2
-                if mv.every > 0 { x += Float.random(in: -0.05...0.05) }
-                if mv.kind == .launch { kick = 1 }
-            }
+        var goal = stance, speed: Float = 0.25
+        goal.d[1].y += sin(t * 4) * 0.12; goal.d[3].y += sin(t * 4 + 1) * 0.12
+        goal.s[0] += sin(t * 2.5) * 0.04; goal.s[3] += sin(t * 2.5) * 0.02
+        if f.walk != 0 && f.move == nil {
+            let w = sin(t * 12) * 0.7
+            goal.d[4] = v(0.1, -1, w); goal.d[5] = v(0.1, -1, w - 0.5)
+            goal.d[6] = v(0.1, -1, -w); goal.d[7] = v(0.1, -1, -w - 0.5)
+            goal.d[0].z -= w * 0.5; goal.d[2].z += w * 0.5; goal.s[0] += f.walk * dir * 0.2
         }
-        if f.stun > 0 { tilt = -0.3; if f.stun > 40 { twist = sin(t * 14) * 0.35 } }
+        if f.guarding { goal = block }
+        if let m = f.move {
+            let strikePose: Pose = m.kind == .launch ? uppercut : m.every > 0 ? ((f.frame / 4) % 2 == 0 ? jabPose : cross)
+                : m.rank == 1 ? jabPose : m.rank == 3 ? kickPose : cross
+            speed = 0.55
+            if f.frame < m.startup { goal = windup }
+            else if f.frame < m.startup + m.active + 5 { goal = strikePose; speed = 0.8 }
+            else { goal = strikePose.mix(stance, Float(f.frame - m.startup - m.active) / Float(max(1, m.recovery))) }
+        }
+        if f.stun > 0 { goal = hurt; if f.stun > 40 { goal.s[1] = sin(t * 9) * 0.6; goal.s[2] = sin(t * 7) * 0.5 } }
+        if ended && o.hp <= 0 { goal = victory }
         let down = f.hp <= 0
-        if down { tilt = -1.5; y = 0.15; m = nil }
-        lean[i] += (tilt - lean[i]) * (down ? 0.05 : 0.3)
-        let won = ended && o.hp <= 0
-        n.position = SCNVector3(x, y, f.dodge > 0 ? -0.7 : 0)
-        // Open stance: 14 degrees toward the camera. Positive tilt leans into the opponent.
+        if down || f.y > 0 { goal = hurt; speed = 0.12 }
+        shown[i] = shown[i].mix(goal, speed)
+        let p = shown[i]
+        lean[i] += ((down ? -1.5 : f.y > 0 ? -0.8 : f.walk * dir * 0.08) - lean[i]) * (down ? 0.05 : 0.2)
+        let x = f.x + dir * p.s[4]
+        let n = nodes[i]
+        n.position = SCNVector3(x, down ? 0.15 : f.y - p.s[3], f.dodge > 0 ? -0.7 : 0)
         n.simdOrientation = simd_quatf(angle: dir * 1.33, axis: SIMD3<Float>(0, 1, 0)) * simd_quatf(angle: lean[i], axis: SIMD3<Float>(1, 0, 0))
+        rigs[i].apply(p)
+        if rigs[i].limbCount == 0 { n.simdOrientation = n.simdOrientation * simd_quatf(angle: p.s[0], axis: SIMD3<Float>(1, 0, 0)) * simd_quatf(angle: p.s[1], axis: SIMD3<Float>(0, 1, 0)) }
         shadows[i].position = SCNVector3(x, 0, 0)
-        let barrage = (m?.every ?? 0) > 0 && out > 0
-        rigs[i].pose(twist: twist, speed: out > 0 ? 0.7 : 0.25) { leg, side in
-            if leg {
-                let swing = f.walk == 0 ? 0 : sin(t * 11) * 0.45 * side
-                let lift: Float = side > 0 ? kick * 1.6 : 0
-                return [SIMD3<Float>(side * 0.12, -1 + lift * 0.8, swing + lift)]
-            }
-            if won { return side > 0 ? [SIMD3<Float>(0.3, 1, 0), SIMD3<Float>(0, 1, 0)] : [SIMD3<Float>(-0.4, -1, 0), SIMD3<Float>(0, -1, 0.3)] }
-            if down || f.stun > 0 { return [SIMD3<Float>(side, -0.4, -0.3), SIMD3<Float>(side * 0.5, -0.8, 0)] }
-            if f.guarding { return [SIMD3<Float>(side * 0.2, -0.6, 0.8), SIMD3<Float>(-side * 0.5, 1, 0.3)] }
-            let punching = barrage ? (Int(t * 15) % 2 == 0) == (side > 0) : side > 0
-            if out > 0 && punching { return [SIMD3<Float>(side * 0.15, kick * 0.6, 1), SIMD3<Float>(0, kick, 1)] }
-            return [SIMD3<Float>(side * 0.45, -1, 0.1), SIMD3<Float>(-side * 0.1, 0.35 + sin(t * 3) * 0.1, 1)]
-        }
-        if let mv = f.move, mv.kind == .shot, f.frame >= 8, f.frame < mv.startup {
-            let p = Float(f.frame - 8) / Float(mv.startup - 8)
-            shots[i].isHidden = false; shots[i].position = SCNVector3(f.x + (o.x - f.x) * p, 1.2, 0)
+        if let m = f.move, m.kind == .shot, f.frame >= 8, f.frame < m.startup {
+            let k = Float(f.frame - 8) / Float(m.startup - 8)
+            shots[i].isHidden = false; shots[i].position = SCNVector3(f.x + (o.x - f.x) * k, 1.2, 0)
         } else { shots[i].isHidden = true }
     }
 
@@ -256,3 +261,15 @@ final class Match: NSObject, ObservableObject {
         a = Fighter(x: -1.3, meter: a.meter); b = Fighter(x: 1.3, meter: b.meter)
     }
 }
+
+func v(_ x: Float, _ y: Float, _ z: Float) -> SIMD3<Float> { SIMD3<Float>(x, y, z) }
+let legs = [v(0.2, -1, 0.35), v(0.1, -1, 0), v(0.25, -1, -0.3), v(0.1, -1, -0.45)]
+let stance = Pose(d: [v(0.4, -0.8, 0.4), v(-0.2, 0.7, 0.8), v(0.5, -1, 0), v(-0.4, 0.8, 0.6)] + legs, s: [0.1, 0, 0, 0.05, 0])
+let windup = Pose(d: [v(0.4, -0.4, 0.7), v(-0.2, 0.6, 0.8), v(0.6, -0.3, -0.9), v(0, 0.2, 1)] + legs, s: [-0.1, -0.6, 0, 0.14, -0.12])
+let jabPose = Pose(d: [v(0.05, 0.05, 1), v(-0.05, 0.05, 1), v(0.5, -0.8, -0.2), v(-0.4, 0.8, 0.6)] + legs, s: [0.25, -0.35, 0, 0.08, 0.3])
+let cross = Pose(d: [v(0.5, -0.7, -0.5), v(-0.3, 0.8, 0.5), v(-0.05, 0.05, 1), v(-0.1, 0, 1), v(0.2, -0.8, 0.8), v(0.1, -1, 0), v(0.25, -0.8, -0.8), v(0.1, -0.8, -0.8)], s: [0.4, 0.65, -0.2, 0.2, 0.45])
+let kickPose = Pose(d: [v(0.8, -0.4, -0.3), v(0.3, 0.7, 0.3), v(0.8, -0.6, -0.5), v(0.2, 0.5, 0.5), v(0.1, 0.1, 1), v(0.05, 0.05, 1), v(0.15, -1, -0.1), v(0.1, -1, -0.1)], s: [-0.4, 0.3, 0.3, 0, 0.35])
+let uppercut = Pose(d: [v(0.4, -0.9, 0), v(0, 0.3, 1), v(0.1, 0.7, 0.7), v(-0.1, 1, 0.2)] + legs, s: [-0.3, 0.5, -0.3, -0.12, 0.3])
+let block = Pose(d: [v(0.1, -0.1, 1), v(-0.8, 0.8, 0.1), v(0.1, -0.2, 1), v(-0.8, 0.9, 0.1)] + legs, s: [0.25, 0, 0.35, 0.18, -0.1])
+let hurt = Pose(d: [v(0.9, -0.3, -0.5), v(0.5, -0.5, -0.3), v(0.9, -0.5, -0.6), v(0.4, -0.8, 0), v(0.2, -1, 0.5), v(0.1, -1, -0.3), v(0.3, -1, -0.3), v(0.1, -1, -0.5)], s: [-0.6, 0.3, -0.6, 0.12, -0.25])
+let victory = Pose(d: [v(0.3, 1, 0.1), v(-0.1, 1, 0), v(0.8, -0.8, 0), v(-1, -0.2, 0.4)] + legs, s: [-0.15, -0.3, -0.2, 0, 0])

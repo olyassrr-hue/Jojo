@@ -33,28 +33,38 @@ for r in json.loads((p.OUT/"report.json").read_text()):
     shutil.copytree(p.OUT/slug, out/slug)
     name = slug.replace("download_","").split("__")[0].replace("_"," ").title()
     nm = [n.get("name","").lower() for n in nodes]
+    used, real = set(), []   # same renaming GLTFKit2 applies on device
+    for n in nodes:
+        base = n.get("name","").replace(".","_"); x, k = base, 1
+        while x in used: x, k = f"{base}_{k}", k+1
+        used.add(x); real.append(x)
+    par = {c:i for i,n in enumerate(nodes) for c in n.get("children",[])}
     def under(i): return [c for x in nodes[i].get("children",[]) for c in [x]+under(x)]
-    def dist(a,b): return sum((world[a][k][3]-world[b][k][3])**2 for k in range(3))
-    def hit(pool, rx): return next((j for j in pool if re.match(rx, nm[j])), None)
-    chains, spines = [], []
+    def dist(a,b): return sum((world[a][k][3]-world[b][k][3])**2 for k in range(3))**.5
+    def hit(pool, rx): return next((j for j in pool if re.match(rx, nm[j]) and "adj" not in nm[j]), None)
+    chains, torsos = [], []
     for sk in d.get("skins",[]):
         J = sk["joints"]
-        for side,w in (("l","left"),("r","right")):
-            for upper, lower in ((rf"arm +shoulder {side}\.001|upper_arm\.{side}|{side}arm_|a\.{side}_|arm\.{side}_|{w} arm_|mixamorig:{w}arm_", rf"arm +elbow {side}_|forearm\.{side}|{side}forearm_|a\.{side}\.001_|arm\.{side}\.001_|{w} elbow_|mixamorig:{w}forearm_"),
-                                 (rf"leg\.{side}_|thigh\.{side}_|{side}leg_|{w} leg_|mixamorig:{w}upleg_", None)):
-                u = hit(J, upper)
+        for q,w in (("l","left"),("r","right")):
+            for leg, top, end in ((False, rf"arm +shoulder {q}\.001|upper_arm\.{q}|{q}arm_|a\.{q}_|arm\.{q}_|{w} arm|mixamorig:{w}arm_", rf".*(wrist|hand)|arm\.{q}\.002_|h\.{q}_"),
+                                  (True, rf"leg\.{q}_|thigh\.{q}_|{q}leg_|{w} leg|mixamorig:{w}upleg_", rf".*(foot|ankle)|leg\.{q}\.002_")):
+                u = hit(J, top)
                 if u is None: continue
-                m = hit(under(u), lower) if lower else None
-                base = m if m is not None else u
-                kids = [c for c in nodes[base].get("children",[]) if c in J]
-                if not kids: continue
-                end = max(kids, key=lambda c: dist(base,c))
-                c = [nodes[u]["name"]] + ([nodes[m]["name"]] if m is not None else []) + [nodes[end]["name"]]
-                chains.append({"leg": lower is None, "bones": c})
-        sp = hit(J, r"spine middle|spine\.002|spine1_|spine_|mixamorig:spine1_")
-        if sp is not None: spines.append(nodes[sp]["name"])
-    print(name, "arm chains", sum(not c["leg"] and len(c["bones"])==3 for c in chains), "legs", sum(c["leg"] for c in chains))
-    roster.append({"chains":chains, "spines":spines, "name":name, "path":f"{slug}/{f.relative_to(p.OUT/slug)}", "minY":lo[1], "height":hi[1]-lo[1],
+                e = hit(under(u), end)
+                if e is None:
+                    deep = [c for c in under(u) if c in J]
+                    if not deep: continue
+                    e = max(deep, key=lambda c: dist(u,c))
+                path = [e]
+                while path[0] != u: path.insert(0, par[path[0]])
+                if len(path) < 3: continue
+                mid = min([c for c in path[1:-1] if "adj" not in nm[c]] or path[1:-1], key=lambda c: abs(dist(u,c)-dist(c,e)))
+                chains.append({"leg":leg, "bones":[real[u], real[mid], real[e]]})
+        torso = [hit(J, rx) for rx in (r"spine lower|spine_|mixamorig:spine_", r"spine upper|spine\.003|spine2|mixamorig:spine2",
+                 r"head neck lower|neck|spine\.004", r"head neck upper|head_|mixamorig:head_|spine\.005")]
+        torsos.append([real[t] if t is not None else "" for t in torso])
+    print(name, "| limbs:", [c["bones"] for c in chains], "| torso:", torsos)
+    roster.append({"chains":chains, "torsos":torsos, "name":name, "path":f"{slug}/{f.relative_to(p.OUT/slug)}", "minY":lo[1], "height":hi[1]-lo[1],
                    "cx":(lo[0]+hi[0])/2, "cz":(lo[2]+hi[2])/2, "yaw":0})
 (out/"roster.json").write_text(json.dumps(roster, indent=1))
 for x in roster: print(x["name"], round(x["height"],2))
