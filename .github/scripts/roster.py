@@ -40,7 +40,7 @@ for r in json.loads((p.OUT/"report.json").read_text()):
     for sk in d.get("skins",[]):
         J = sk["joints"]
         for side,w in (("l","left"),("r","right")):
-            for upper, lower in ((rf"arm +shoulder {side}\.001|upper_arm\.{side}|{side}arm_|{w} arm_|mixamorig:{w}arm_", rf"arm +elbow {side}_|forearm\.{side}|{side}forearm_|{w} elbow_|mixamorig:{w}forearm_"),
+            for upper, lower in ((rf"arm +shoulder {side}\.001|upper_arm\.{side}|{side}arm_|a\.{side}_|arm\.{side}_|{w} arm_|mixamorig:{w}arm_", rf"arm +elbow {side}_|forearm\.{side}|{side}forearm_|a\.{side}\.001_|arm\.{side}\.001_|{w} elbow_|mixamorig:{w}forearm_"),
                                  (rf"leg\.{side}_|thigh\.{side}_|{side}leg_|{w} leg_|mixamorig:{w}upleg_", None)):
                 u = hit(J, upper)
                 if u is None: continue
