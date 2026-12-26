@@ -147,7 +147,7 @@ func stage() -> (SCNScene, SCNNode) {
         put(root, box(1.3, h, 1), far, x, Float(h) / 2, -13)
         if i % 3 == 0 { put(root, SCNSphere(radius: 0.6), far, x, Float(h), -13) }
     }
-    for x in [-4.2, 4.2] as [Float] { put(root, box(0.3, 0.8, 3), stone, x, 0.4, -0.5) }
+    for x in [-4.2, 4.2] as [Float] { put(root, box(0.3, 0.8, 3), .white, x, 0.4, -0.5).geometry?.firstMaterial?.diffuse.contents = stoneImage }
     for x in [-14, -3, 9] as [Float] {
         put(root, SCNPyramid(width: 9, height: 6, length: 9), far, x, 0, -22)
     }
