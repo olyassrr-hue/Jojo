@@ -1,4 +1,4 @@
-import json, shutil, sys
+import json, re, shutil, sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 import prepare_models as p
@@ -32,7 +32,29 @@ for r in json.loads((p.OUT/"report.json").read_text()):
     slug = Path(r["ready"]).parts[1]
     shutil.copytree(p.OUT/slug, out/slug)
     name = slug.replace("download_","").split("__")[0].replace("_"," ").title()
-    roster.append({"name":name, "path":f"{slug}/{f.relative_to(p.OUT/slug)}", "minY":lo[1], "height":hi[1]-lo[1],
+    nm = [n.get("name","").lower() for n in nodes]
+    def under(i): return [c for x in nodes[i].get("children",[]) for c in [x]+under(x)]
+    def dist(a,b): return sum((world[a][k][3]-world[b][k][3])**2 for k in range(3))
+    def hit(pool, rx): return next((j for j in pool if re.match(rx, nm[j])), None)
+    chains, spines = [], []
+    for sk in d.get("skins",[]):
+        J = sk["joints"]
+        for side,w in (("l","left"),("r","right")):
+            for upper, lower in ((rf"arm +shoulder {side}\.001|upper_arm\.{side}|{side}arm_|{w} arm_|mixamorig:{w}arm_", rf"arm +elbow {side}_|forearm\.{side}|{side}forearm_|{w} elbow_|mixamorig:{w}forearm_"),
+                                 (rf"leg\.{side}_|thigh\.{side}_|{side}leg_|{w} leg_|mixamorig:{w}upleg_", None)):
+                u = hit(J, upper)
+                if u is None: continue
+                m = hit(under(u), lower) if lower else None
+                base = m if m is not None else u
+                kids = [c for c in nodes[base].get("children",[]) if c in J]
+                if not kids: continue
+                end = max(kids, key=lambda c: dist(base,c))
+                c = [nodes[u]["name"]] + ([nodes[m]["name"]] if m is not None else []) + [nodes[end]["name"]]
+                chains.append({"leg": lower is None, "bones": c})
+        sp = hit(J, r"spine middle|spine\.002|spine1_|spine_|mixamorig:spine1_")
+        if sp is not None: spines.append(nodes[sp]["name"])
+    print(name, "arm chains", sum(not c["leg"] and len(c["bones"])==3 for c in chains), "legs", sum(c["leg"] for c in chains))
+    roster.append({"chains":chains, "spines":spines, "name":name, "path":f"{slug}/{f.relative_to(p.OUT/slug)}", "minY":lo[1], "height":hi[1]-lo[1],
                    "cx":(lo[0]+hi[0])/2, "cz":(lo[2]+hi[2])/2, "yaw":0})
 (out/"roster.json").write_text(json.dumps(roster, indent=1))
 for x in roster: print(x["name"], round(x["height"],2))
